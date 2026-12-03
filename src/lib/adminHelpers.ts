@@ -217,3 +217,43 @@ export function formatFriendlyActionError(
   return fallback;
 }
 
+/**
+ * Resolves the public contact email from a `site_settings` DB row.
+ * Prioritizes `social_links.email` whenever present (even if empty string, meaning cleared),
+ * so an older top-level `email` column cannot shadow saved settings.
+ */
+export function resolveSiteContactEmail(
+  row: Record<string, unknown> | null | undefined,
+  fallbackEmail = ''
+): string {
+  if (!row || typeof row !== 'object') {
+    return fallbackEmail.trim();
+  }
+
+  const rawSocial = row.social_links;
+  if (rawSocial && typeof rawSocial === 'object' && !Array.isArray(rawSocial)) {
+    const social = rawSocial as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(social, 'email') && typeof social.email === 'string') {
+      return social.email.trim();
+    }
+  }
+
+  if (typeof row.email === 'string' && row.email.trim()) {
+    return row.email.trim();
+  }
+
+  return fallbackEmail.trim();
+}
+
+/**
+ * Resolves the public contact email from loaded `WebsiteSettings` for display on public pages.
+ */
+export function resolveDisplayedContactEmail(
+  settings: { email?: string | null } | null | undefined,
+  fallbackEmail = ''
+): string {
+  if (settings && typeof settings.email === 'string') {
+    return settings.email.trim();
+  }
+  return fallbackEmail.trim();
+}

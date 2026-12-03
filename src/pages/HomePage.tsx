@@ -54,7 +54,12 @@ import {
   type SmartSearchState,
 } from '../lib/searchHelpers';
 import { useKeyboardSafeForm } from '../lib/formKeyboard';
-import { DEFAULT_SERVICES, DEMO_PROPERTIES } from '../lib/demoData';
+import { resolveDisplayedContactEmail } from '../lib/adminHelpers';
+import {
+  DEFAULT_SERVICES,
+  DEFAULT_SITE_SETTINGS,
+  DEMO_PROPERTIES,
+} from '../lib/demoData';
 import { resolveLocalResponsiveSources } from '../lib/imageUtils';
 import { applyDocumentMeta, buildSiteMetaTags } from '../lib/metaTags';
 import type { Agent, Property } from '../types/realty';
@@ -545,9 +550,13 @@ export const HomePage: React.FC = () => {
     }
   };
 
+  const businessName = settings?.business_name?.trim() || 'Debmalya Realty';
   const phone = settings?.phone || '+91 86498 58954';
   const whatsapp = (settings?.whatsapp || '918649858954').replace(/[^\d]/g, '');
-  const emailAddr = settings?.email?.trim() || 'rounakdeysarkar90@gmail.com';
+  const emailAddr = resolveDisplayedContactEmail(
+    settings,
+    DEFAULT_SITE_SETTINGS.email || ''
+  );
   const address =
     settings?.address ||
     'Sevoke Road, Ward Number 13, Dasrath Pally, Bhanu Nagar, Siliguri, West Bengal 734001.';
@@ -1282,15 +1291,17 @@ export const HomePage: React.FC = () => {
                   <MessageCircle className="w-4 h-4 shrink-0" />
                   <span>WhatsApp</span>
                 </a>
-                <a
-                  href={`mailto:${emailAddr}?subject=${encodeURIComponent(
-                    'Property inquiry — Debmalya Realty'
-                  )}`}
-                  className="tap-press flex-1 min-w-fit min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--btn-secondary-bg)] hover:bg-[var(--btn-secondary-hover)] border border-[var(--btn-secondary-border)] text-sm font-medium text-[var(--btn-secondary-text)] inline-flex items-center justify-center gap-2 whitespace-nowrap"
-                >
-                  <Mail className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                  <span>Email</span>
-                </a>
+                {emailAddr && (
+                  <a
+                    href={`mailto:${emailAddr}?subject=${encodeURIComponent(
+                      `Property inquiry — ${businessName}`
+                    )}`}
+                    className="tap-press flex-1 min-w-fit min-h-[48px] px-4 py-2.5 rounded-xl bg-[var(--btn-secondary-bg)] hover:bg-[var(--btn-secondary-hover)] border border-[var(--btn-secondary-border)] text-sm font-medium text-[var(--btn-secondary-text)] inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <Mail className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                    <span>Email</span>
+                  </a>
+                )}
               </div>
 
               <div className="divide-y divide-[var(--border-hairline)] text-sm">
@@ -1328,18 +1339,20 @@ export const HomePage: React.FC = () => {
                   </a>
                 </div>
 
-                <div className="py-4 space-y-1">
-                  <p className="text-[13px] font-medium text-[var(--text-muted)] flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                    <span>Email</span>
-                  </p>
-                  <a
-                    href={`mailto:${emailAddr}`}
-                    className="min-h-[44px] w-full text-base font-medium text-[var(--text-primary)] hover:text-[var(--accent-primary)] flex items-center break-anywhere"
-                  >
-                    {emailAddr}
-                  </a>
-                </div>
+                {emailAddr && (
+                  <div className="py-4 space-y-1">
+                    <p className="text-[13px] font-medium text-[var(--text-muted)] flex items-center gap-2">
+                      <Mail className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                      <span>Email</span>
+                    </p>
+                    <a
+                      href={`mailto:${emailAddr}`}
+                      className="min-h-[44px] w-full text-base font-medium text-[var(--text-primary)] hover:text-[var(--accent-primary)] flex items-center break-anywhere"
+                    >
+                      {emailAddr}
+                    </a>
+                  </div>
+                )}
 
                 <div className="py-4 last:pb-0 space-y-2.5">
                   <p className="text-[13px] font-medium text-[var(--text-muted)] flex items-center gap-2">

@@ -21,6 +21,7 @@ import {
   formatFriendlyActionError,
   isOwnerRole,
   normalizeIdentifier,
+  resolveSiteContactEmail,
 } from './adminHelpers';
 import {
   assertOnline,
@@ -343,8 +344,9 @@ function mapSettingsRow(row: Record<string, unknown> | null): WebsiteSettings {
     address: String(row.address || DEFAULT_SITE_SETTINGS.address),
     phone: String(row.phone || DEFAULT_SITE_SETTINGS.phone),
     whatsapp: String(row.whatsapp || DEFAULT_SITE_SETTINGS.whatsapp),
-    email: String(
-      row.email || social.email || DEFAULT_SITE_SETTINGS.email || 'rounakdeysarkar90@gmail.com'
+    email: resolveSiteContactEmail(
+      row,
+      DEFAULT_SITE_SETTINGS.email || 'rounakdeysarkar90@gmail.com'
     ),
     logo_url: String(row.logo_url || ''),
     hero_headline: String(row.hero_headline || DEFAULT_SITE_SETTINGS.hero_headline),
@@ -1700,6 +1702,7 @@ export async function fetchOwnerDashboardData(
         clients,
       } satisfies OwnerDashboardData;
     });
+    writeCache(CACHE_KEYS.SITE_SETTINGS, payload.settings);
     if (userId) {
       writeCache(ownerDashboardCacheKey(userId), payload);
     }
@@ -2447,42 +2450,99 @@ export async function ownerDeleteTeamMember(id: string): Promise<void> {
 
 export async function ownerSaveSiteSettings(
   settings: WebsiteSettings
-): Promise<void> {
+): Promise<WebsiteSettings> {
   assertOnline();
   const client = requireClient();
+  const cleanEmail =
+    typeof settings.email === 'string'
+      ? settings.email.trim()
+      : (DEFAULT_SITE_SETTINGS.email || '').trim();
+  const cleanGoogleReview = (settings.google_review_link || '').trim();
+  const cleanSocialLinks = {
+    instagram: (settings.social_links?.instagram || '').trim(),
+    facebook: (settings.social_links?.facebook || '').trim(),
+    youtube: (settings.social_links?.youtube || '').trim(),
+    linkedin: (settings.social_links?.linkedin || '').trim(),
+  };
+
   try {
-    const { error } = await client.from('site_settings').upsert(
-      {
-        id: 'default',
-        business_name: settings.business_name.trim(),
-        tagline: settings.tagline.trim(),
-        about_text: settings.description.trim(),
-        address: settings.address.trim(),
-        phone: settings.phone.trim(),
-        whatsapp: settings.whatsapp.trim(),
-        logo_url: settings.logo_url.trim(),
-        hero_headline: settings.hero_headline.trim(),
-        hero_subheadline: settings.hero_subheadline.trim(),
-        hero_image_url: settings.hero_image_url.trim(),
-        about_image_url: settings.about_image_url.trim(),
-        hours: {
-          ...settings.operating_hours,
-          service_images: settings.service_images || {},
+    const { data, error } = await client
+      .from('site_settings')
+      .upsert(
+        {
+          id: 'default',
+          business_name: settings.business_name.trim(),
+          tagline: settings.tagline.trim(),
+          about_text: settings.description.trim(),
+          address: settings.address.trim(),
+          phone: settings.phone.trim(),
+          whatsapp: settings.whatsapp.trim(),
+          logo_url: settings.logo_url.trim(),
+          hero_headline: settings.hero_headline.trim(),
+          hero_subheadline: settings.hero_subheadline.trim(),
+          hero_image_url: settings.hero_image_url.trim(),
+          about_image_url: settings.about_image_url.trim(),
+          hours: {
+            ...settings.operating_hours,
+            service_images: settings.service_images || {},
+          },
+          locations: settings.locations,
+          property_types: settings.property_types,
+          social_links: {
+            ...cleanSocialLinks,
+            google_review: cleanGoogleReview,
+            email: cleanEmail,
+          },
+          updated_at: new Date().toISOString(),
         },
-        locations: settings.locations,
-        property_types: settings.property_types,
-        social_links: {
-          ...settings.social_links,
-          google_review: (settings.google_review_link || '').trim(),
-          email: (settings.email || DEFAULT_SITE_SETTINGS.email || '').trim(),
-        },
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' }
-    );
+        { onConflict: 'id' }
+      )
+      .select('*')
+      .maybeSingle();
+
     throwIfSupabaseError(error, 'Could not save website settings. Please try again.');
+
+    let finalRow = (data as Record<string, unknown> | null) || null;
+    if (
+      finalRow &&
+      Object.prototype.hasOwnProperty.call(finalRow, 'email') &&
+      String(finalRow.email || '').trim() !== cleanEmail
+    ) {
+      const { data: syncedRow } = await client
+        .from('site_settings')
+        .update({ email: cleanEmail })
+        .eq('id', 'default')
+        .select('*')
+        .maybeSingle();
+      if (syncedRow) {
+        finalRow = syncedRow as Record<string, unknown>;
+      }
+    }
+
+    const savedSettings: WebsiteSettings = finalRow
+      ? mapSettingsRow(finalRow)
+      : {
+          ...settings,
+          business_name: settings.business_name.trim(),
+          tagline: settings.tagline.trim(),
+          description: settings.description.trim(),
+          address: settings.address.trim(),
+          phone: settings.phone.trim(),
+          whatsapp: settings.whatsapp.trim(),
+          email: cleanEmail,
+          logo_url: settings.logo_url.trim(),
+          hero_headline: settings.hero_headline.trim(),
+          hero_subheadline: settings.hero_subheadline.trim(),
+          hero_image_url: settings.hero_image_url.trim(),
+          about_image_url: settings.about_image_url.trim(),
+          social_links: cleanSocialLinks,
+          google_review_link: cleanGoogleReview,
+        };
+
     invalidatePublicCaches();
     invalidateDashboardCaches();
+    writeCache(CACHE_KEYS.SITE_SETTINGS, savedSettings);
+    return savedSettings;
   } catch (err) {
     throw toSupabaseActionError(err, 'Could not save website settings. Please try again.');
   }

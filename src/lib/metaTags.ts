@@ -188,6 +188,7 @@ export function buildPropertyStructuredData(
 ): Record<string, unknown> {
   const businessName = settings?.business_name?.trim() || SITE_NAME;
   const phone = settings?.phone?.trim() || '+91 86498 58954';
+  const email = settings?.email?.trim() || '';
   const street =
     property.address_detail?.trim() || property.location || 'Siliguri';
 
@@ -216,6 +217,7 @@ export function buildPropertyStructuredData(
         '@type': 'RealEstateAgent',
         name: businessName,
         telephone: phone,
+        ...(email ? { email } : {}),
       },
     },
   };

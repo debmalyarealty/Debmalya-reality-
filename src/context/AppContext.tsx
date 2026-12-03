@@ -20,12 +20,12 @@ import {
   fetchUserFavoriteIds,
   getCachedSiteSettings,
   getCurrentSessionProfile,
-  isSiteSettingsCacheFresh,
   removeUserFavorite,
   signOutUser,
   verifyEmailOtpTokenHash,
   addUserFavorite,
 } from '../lib/supabaseData';
+import { CACHE_KEYS, writeCache } from '../lib/localCache';
 import { parseSupabaseAuthCallbackUrl } from '../lib/authCallback';
 import { DEFAULT_SITE_SETTINGS } from '../lib/demoData';
 import { initGlobalTapFeedback, LUX_EASE } from '../lib/motion';
@@ -89,7 +89,8 @@ interface AppContextValue {
     onSuccess?: (profile: UserProfile) => void | Promise<void>;
   };
   refreshUser: (options?: { silent?: boolean }) => Promise<UserProfile | null>;
-  refreshSettings: () => Promise<void>;
+  refreshSettings: (options?: { force?: boolean }) => Promise<void>;
+  applySettings: (next: WebsiteSettings) => void;
   toggleFavorite: (propertyId: string) => Promise<void>;
   showToast: (text: string, kind?: ToastMessage['kind']) => void;
   logout: () => Promise<void>;
@@ -294,13 +295,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [theme]
   );
 
-  const refreshSettings = useCallback(async () => {
+  const applySettings = useCallback((next: WebsiteSettings) => {
+    writeCache(CACHE_KEYS.SITE_SETTINGS, next);
+    setSettings(next);
+  }, []);
+
+  const refreshSettings = useCallback(async (options?: { force?: boolean }) => {
     try {
-      const next = await fetchSiteSettings({ force: !isSiteSettingsCacheFresh() });
+      const next = await fetchSiteSettings({ force: options?.force ?? true });
       setSettings(next);
     } catch {
       // keep existing settings cleanly
     }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== CACHE_KEYS.SITE_SETTINGS || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue) as { value?: WebsiteSettings };
+        if (parsed && parsed.value && typeof parsed.value === 'object') {
+          setSettings(parsed.value);
+        }
+      } catch {
+        // ignore malformed storage payloads
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, []);
 
   const refreshUser = useCallback(
@@ -722,6 +745,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         consumeAuthSuccessOverride,
         refreshUser,
         refreshSettings,
+        applySettings,
         toggleFavorite,
         showToast,
         logout,

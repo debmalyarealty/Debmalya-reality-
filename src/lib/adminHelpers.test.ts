@@ -8,6 +8,8 @@ import {
   generateTemporaryPassword,
   isOwnerRole,
   normalizeIdentifier,
+  resolveDisplayedContactEmail,
+  resolveSiteContactEmail,
   validateNewPassword,
 } from './adminHelpers.ts';
 import type { UserProfile } from '../types/realty.ts';
@@ -145,3 +147,57 @@ describe('isOwnerRole & normalizeIdentifier', () => {
     );
   });
 });
+
+describe('resolveSiteContactEmail & resolveDisplayedContactEmail', () => {
+  it('prefers social_links.email over any stale top-level email column', () => {
+    assert.equal(
+      resolveSiteContactEmail(
+        {
+          email: 'old-default@example.com',
+          social_links: { email: '  contact@debmalyarealty.com  ' },
+        },
+        'fallback@example.com'
+      ),
+      'contact@debmalyarealty.com'
+    );
+  });
+
+  it('preserves explicitly cleared email string instead of reverting to fallback', () => {
+    assert.equal(
+      resolveSiteContactEmail(
+        {
+          email: 'old-default@example.com',
+          social_links: { email: '   ' },
+        },
+        'fallback@example.com'
+      ),
+      ''
+    );
+    assert.equal(
+      resolveDisplayedContactEmail({ email: '' }, 'fallback@example.com'),
+      ''
+    );
+  });
+
+  it('falls back to top-level email or default when social_links.email is absent', () => {
+    assert.equal(
+      resolveSiteContactEmail(
+        { social_links: { instagram: 'https://instagram.com/test' } },
+        'rounakdeysarkar90@gmail.com'
+      ),
+      'rounakdeysarkar90@gmail.com'
+    );
+    assert.equal(
+      resolveSiteContactEmail(
+        { email: 'office@debmalyarealty.com', social_links: {} },
+        'rounakdeysarkar90@gmail.com'
+      ),
+      'office@debmalyarealty.com'
+    );
+    assert.equal(
+      resolveDisplayedContactEmail(null, 'rounakdeysarkar90@gmail.com'),
+      'rounakdeysarkar90@gmail.com'
+    );
+  });
+});
+

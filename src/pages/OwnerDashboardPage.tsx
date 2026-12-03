@@ -77,6 +77,7 @@ import {
   formatINRReadable,
   formatRelativeTimeAgo,
   formatReviewDate,
+  isValidEmail,
   SQFT_PER_KATHA,
   type AreaUnit,
 } from '../lib/realtyLogic';
@@ -285,6 +286,7 @@ export const OwnerDashboardPage: React.FC = () => {
     settings: appSettings,
     logout,
     refreshSettings,
+    applySettings,
     showToast,
     enterOwnerWebsiteView,
     exitOwnerWebsiteView,
@@ -468,6 +470,7 @@ export const OwnerDashboardPage: React.FC = () => {
   const [savedSection, setSavedSection] = useState<
     null | 'contact' | 'text' | 'social' | 'googleReview'
   >(null);
+  const [contactEmailError, setContactEmailError] = useState<string | null>(null);
 
   useEffect(() => {
     setTab(mapRawTab(searchParams.get('tab')));
@@ -1008,10 +1011,9 @@ export const OwnerDashboardPage: React.FC = () => {
         compressed.file
       );
       const nextSettings = applyUrl(siteSettings, uploadedUrl);
-      await ownerSaveSiteSettings(nextSettings);
-      await refreshSettings();
-
-      setSiteSettings(nextSettings);
+      const saved = await ownerSaveSiteSettings(nextSettings);
+      applySettings(saved);
+      setSiteSettings(saved);
       setPhotoSlotStats((prev) => ({
         ...prev,
         [slotKey]: {
@@ -1021,6 +1023,7 @@ export const OwnerDashboardPage: React.FC = () => {
         },
       }));
       showToast('Website photo saved', 'saved');
+      void refreshSettings({ force: true });
       void loadAll(true);
     } catch (err) {
       const msg =
@@ -1045,10 +1048,11 @@ export const OwnerDashboardPage: React.FC = () => {
 
     try {
       const nextSettings = clearUrl(siteSettings);
-      await ownerSaveSiteSettings(nextSettings);
-      await refreshSettings();
-      setSiteSettings(nextSettings);
+      const saved = await ownerSaveSiteSettings(nextSettings);
+      applySettings(saved);
+      setSiteSettings(saved);
       showToast('Photo removed', 'removed');
+      void refreshSettings({ force: true });
       void loadAll(true);
     } catch (err) {
       const msg =
@@ -1671,10 +1675,24 @@ export const OwnerDashboardPage: React.FC = () => {
     section: 'contact' | 'text' | 'social' | 'googleReview'
   ) => {
     if (!siteSettings || savingSettingsSection) return;
+    const cleanEmail = (siteSettings.email || '').trim();
+    if (section === 'contact' && cleanEmail && !isValidEmail(cleanEmail)) {
+      const msg = 'Enter a valid public contact email address.';
+      setContactEmailError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    setContactEmailError(null);
     setSavingSettingsSection(section);
     try {
-      await ownerSaveSiteSettings(siteSettings);
-      await refreshSettings();
+      const payloadToSave: WebsiteSettings = {
+        ...siteSettings,
+        email: cleanEmail,
+      };
+      const saved = await ownerSaveSiteSettings(payloadToSave);
+      setSiteSettings(saved);
+      applySettings(saved);
       setSavedSection(section);
       window.setTimeout(() => {
         setSavedSection((prev) => (prev === section ? null : prev));
@@ -4059,20 +4077,41 @@ export const OwnerDashboardPage: React.FC = () => {
                           </div>
 
                           <div className="sm:col-span-2">
-                            <label className="block text-sm font-medium text-[var(--text-secondary)] mb-1.5">
-                              Contact email
+                            <label
+                              htmlFor="settings-contact-email-input"
+                              className="block text-sm font-medium text-[var(--text-secondary)] mb-1.5"
+                            >
+                              Public contact email
                             </label>
                             <input
+                              id="settings-contact-email-input"
                               type="email"
-                              value={siteSettings.email || ''}
-                              onChange={(e) =>
+                              autoComplete="email"
+                              aria-invalid={Boolean(contactEmailError)}
+                              value={siteSettings.email ?? ''}
+                              onChange={(e) => {
+                                const nextEmail = e.target.value;
+                                if (contactEmailError) setContactEmailError(null);
                                 setSiteSettings((s) =>
-                                  s ? { ...s, email: e.target.value } : s
-                                )
-                              }
+                                  s ? { ...s, email: nextEmail } : s
+                                );
+                              }}
                               placeholder="rounakdeysarkar90@gmail.com"
-                              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-base text-[var(--text-primary)]"
+                              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border bg-[var(--bg-canvas)] text-base text-[var(--text-primary)] ${
+                                contactEmailError
+                                  ? 'border-rose-500'
+                                  : 'border-[var(--border-hairline)]'
+                              }`}
                             />
+                            {contactEmailError ? (
+                              <p className="mt-1.5 text-xs font-medium text-rose-500">
+                                {contactEmailError}
+                              </p>
+                            ) : (
+                              <p className="mt-1.5 text-xs text-[var(--text-muted)]">
+                                Displayed publicly on your website contact section and inquiry links (does not change your owner sign-in email).
+                              </p>
+                            )}
                           </div>
 
                           <div className="sm:col-span-2">

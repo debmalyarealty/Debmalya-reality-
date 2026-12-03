@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { applyDocumentMeta, buildSiteMetaTags } from '../lib/metaTags';
 import { goBackOrFallback } from '../lib/motion';
+import { resolveDisplayedContactEmail } from '../lib/adminHelpers';
+import { DEFAULT_SITE_SETTINGS } from '../lib/demoData';
 import { BackButton } from '../components/BackButton';
 
 interface LegalPageProps {
@@ -13,6 +15,10 @@ export const LegalPage: React.FC<LegalPageProps> = ({ type }) => {
   const { settings, user, enterOwnerWebsiteView } = useApp();
   const navigate = useNavigate();
   const phone = settings?.phone || '+91 86498 58954';
+  const emailAddr = resolveDisplayedContactEmail(
+    settings,
+    DEFAULT_SITE_SETTINGS.email || ''
+  );
   const address =
     settings?.address ||
     'Sevoke Road, Ward Number 13, Dasrath Pally, Bhanu Nagar, Siliguri, West Bengal 734001.';
@@ -82,7 +88,8 @@ export const LegalPage: React.FC<LegalPageProps> = ({ type }) => {
                 Customer account records, saved properties, and request histories are isolated per account. We do not sell your personal contact details to unrelated third parties.
               </p>
               <p>
-                For data updates or account removal requests, contact our Siliguri office at {phone} or visit {address}
+                For data updates or account removal requests, contact our Siliguri office at {phone}
+                {emailAddr ? ` or ${emailAddr}` : ''} or visit {address}
               </p>
             </div>
           )}
