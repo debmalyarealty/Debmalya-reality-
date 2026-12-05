@@ -177,6 +177,16 @@ export interface Agent {
   created_at: string;
 }
 
+export interface ServiceItem {
+  key: string;
+  title: string;
+  desc: string;
+  image_url?: string;
+  ctaLabel?: string;
+  ctaHref?: string;
+  isRoute?: boolean;
+}
+
 export interface WebsiteSettings {
   business_name: string;
   tagline: string;
@@ -206,6 +216,7 @@ export interface WebsiteSettings {
   };
   google_review_link?: string;
   service_images?: Record<string, string>;
+  services?: ServiceItem[];
 }
 
 export interface OwnerDashboardStats {

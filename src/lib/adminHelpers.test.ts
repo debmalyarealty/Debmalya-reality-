@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildServiceKey,
   buildWhatsappChatHref,
   extractStoragePathsFromUrls,
   filterClientsBySearch,
@@ -10,9 +11,11 @@ import {
   normalizeIdentifier,
   resolveDisplayedContactEmail,
   resolveSiteContactEmail,
+  resolveSiteServices,
+  syncServiceImagesMap,
   validateNewPassword,
 } from './adminHelpers.ts';
-import type { UserProfile } from '../types/realty.ts';
+import type { ServiceItem, UserProfile } from '../types/realty.ts';
 
 describe('extractStoragePathsFromUrls', () => {
   it('extracts public storage object paths for the matching bucket', () => {
@@ -200,4 +203,79 @@ describe('resolveSiteContactEmail & resolveDisplayedContactEmail', () => {
     );
   });
 });
+
+describe('Services CRUD helpers', () => {
+  const defaults: ServiceItem[] = [
+    {
+      key: 'construction',
+      title: 'Construction & Development',
+      desc: 'Residential and commercial builds.',
+      ctaLabel: 'Request estimate',
+      ctaHref: '#contact',
+      isRoute: false,
+    },
+    {
+      key: 'buying',
+      title: 'Property Buying',
+      desc: 'Homes and plots with clear paperwork.',
+      ctaLabel: 'Browse homes for sale',
+      ctaHref: '/properties?type=Buy',
+      isRoute: true,
+    },
+  ];
+
+  it('builds unique slug keys without colliding with existing service keys', () => {
+    assert.equal(buildServiceKey('Interior Design', ['construction']), 'interior-design');
+    assert.equal(
+      buildServiceKey('Interior Design', ['interior-design', 'interior-design-2']),
+      'interior-design-3'
+    );
+    assert.equal(buildServiceKey('   ', []), 'service');
+  });
+
+  it('falls back to default services merged with legacy service_images when no services array is saved', () => {
+    const resolved = resolveSiteServices(
+      undefined,
+      { construction: 'https://cdn.example.com/const.webp' },
+      defaults
+    );
+    assert.equal(resolved.length, 2);
+    assert.equal(resolved[0].image_url, 'https://cdn.example.com/const.webp');
+    assert.equal(resolved[1].image_url, '');
+    assert.equal(resolved[1].ctaHref, '/properties?type=Buy');
+    assert.equal(resolved[1].isRoute, true);
+  });
+
+  it('preserves added, edited, and deleted services including empty array when all deleted', () => {
+    const savedList = [
+      {
+        key: 'construction',
+        title: 'Turnkey Building',
+        desc: 'Updated description',
+        image_url: 'https://cdn.example.com/new.webp',
+      },
+      {
+        key: 'vastu',
+        title: 'Vastu Consultation',
+        desc: 'Practical home layout advice.',
+        image_url: 'https://cdn.example.com/vastu.webp',
+      },
+    ];
+    const resolved = resolveSiteServices(savedList, {}, defaults);
+    assert.equal(resolved.length, 2);
+    assert.equal(resolved[0].title, 'Turnkey Building');
+    assert.equal(resolved[0].ctaLabel, 'Request estimate');
+    assert.equal(resolved[1].title, 'Vastu Consultation');
+    assert.equal(resolved[1].ctaLabel, 'Enquire now');
+    assert.equal(resolved[1].ctaHref, '#contact');
+
+    assert.deepEqual(syncServiceImagesMap(resolved), {
+      construction: 'https://cdn.example.com/new.webp',
+      vastu: 'https://cdn.example.com/vastu.webp',
+    });
+
+    assert.deepEqual(resolveSiteServices([], { construction: 'old.webp' }, defaults), []);
+  });
+});
+
 

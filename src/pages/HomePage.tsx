@@ -54,7 +54,10 @@ import {
   type SmartSearchState,
 } from '../lib/searchHelpers';
 import { useKeyboardSafeForm } from '../lib/formKeyboard';
-import { resolveDisplayedContactEmail } from '../lib/adminHelpers';
+import {
+  resolveDisplayedContactEmail,
+  resolveSiteServices,
+} from '../lib/adminHelpers';
 import {
   DEFAULT_SERVICES,
   DEFAULT_SITE_SETTINGS,
@@ -583,6 +586,16 @@ export const HomePage: React.FC = () => {
     'Land',
   ];
 
+  const servicesList = useMemo(
+    () =>
+      resolveSiteServices(
+        settings?.services,
+        settings?.service_images,
+        DEFAULT_SERVICES
+      ),
+    [settings?.services, settings?.service_images]
+  );
+
   const heroHeadlineLines = splitHeadlineLines(
     settings?.hero_headline || "Find a Place You'll Love to Call Home."
   );
@@ -967,106 +980,129 @@ export const HomePage: React.FC = () => {
             </p>
           </div>
 
-          <div className="rounded-[clamp(1.25rem,3vw,1.5rem)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-subtle)] divide-y divide-[var(--border-hairline)] overflow-hidden">
-            {DEFAULT_SERVICES.map((svc) => {
-              const isOpen = openServiceKey === svc.key;
-              const uploadedPhoto = settings?.service_images?.[svc.key]?.trim();
-              const visual =
-                SERVICE_TILE_VISUALS[svc.key] ||
-                SERVICE_TILE_VISUALS.construction;
-              const IconComp = visual.icon;
+          {servicesList.length === 0 ? (
+            <div className="rounded-[clamp(1.25rem,3vw,1.5rem)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-subtle)] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <p className="text-base text-[var(--text-secondary)]">
+                Contact our Siliguri team for property buying, selling, renting, and construction consultations.
+              </p>
+              <a
+                href="#contact"
+                className="btn-primary-lux tap-press min-h-[44px] px-6 py-2.5 rounded-full bg-[var(--cta-gold-bg)] hover:bg-[var(--cta-gold-hover)] text-[var(--cta-gold-ink)] text-sm font-medium self-start sm:self-auto whitespace-nowrap inline-flex items-center"
+              >
+                Contact us
+              </a>
+            </div>
+          ) : (
+            <div className="rounded-[clamp(1.25rem,3vw,1.5rem)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-subtle)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+              {servicesList.map((svc) => {
+                const isOpen = openServiceKey === svc.key;
+                const uploadedPhoto = (
+                  svc.image_url ||
+                  settings?.service_images?.[svc.key] ||
+                  ''
+                ).trim();
+                const visual =
+                  SERVICE_TILE_VISUALS[svc.key] ||
+                  SERVICE_TILE_VISUALS.construction;
+                const IconComp = visual.icon;
+                const ctaLabel = svc.ctaLabel?.trim() || 'Enquire now';
+                const ctaHref = svc.ctaHref?.trim() || '#contact';
+                const isRoute = Boolean(svc.isRoute);
 
-              return (
-                <div key={svc.key} className="min-w-0">
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    aria-controls={`service-panel-${svc.key}`}
-                    onClick={() =>
-                      setOpenServiceKey((curr) =>
-                        curr === svc.key ? null : svc.key
-                      )
-                    }
-                    className="tap-press w-full min-h-[64px] px-4 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-canvas)]/50 cursor-pointer"
-                  >
-                    <span className="flex items-center gap-3.5 min-w-0">
-                      <span
-                        className={`h-10 w-10 rounded-xl inline-flex items-center justify-center shrink-0 shadow-xs ${visual.iconBg}`}
-                      >
-                        <IconComp className="w-5 h-5" aria-hidden="true" />
+                return (
+                  <div key={svc.key} className="min-w-0">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={`service-panel-${svc.key}`}
+                      onClick={() =>
+                        setOpenServiceKey((curr) =>
+                          curr === svc.key ? null : svc.key
+                        )
+                      }
+                      className="tap-press w-full min-h-[64px] px-4 sm:px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-canvas)]/50 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3.5 min-w-0">
+                        <span
+                          className={`h-10 w-10 rounded-xl inline-flex items-center justify-center shrink-0 shadow-xs ${visual.iconBg}`}
+                        >
+                          <IconComp className="w-5 h-5" aria-hidden="true" />
+                        </span>
+                        <span className="font-display text-lg sm:text-xl font-medium text-[var(--text-primary)] leading-snug break-anywhere">
+                          {svc.title}
+                        </span>
                       </span>
-                      <span className="font-display text-lg sm:text-xl font-medium text-[var(--text-primary)] leading-snug break-anywhere">
-                        {svc.title}
-                      </span>
-                    </span>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className={`w-5 h-5 shrink-0 text-[var(--text-secondary)] transition-transform duration-200 motion-reduce:transition-none ${
-                        isOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={`w-5 h-5 shrink-0 text-[var(--text-secondary)] transition-transform duration-200 motion-reduce:transition-none ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
 
-                  <AnimatePresence initial={false}>
-                    {isOpen && (
-                      <motion.div
-                        id={`service-panel-${svc.key}`}
-                        key={`panel-${svc.key}`}
-                        initial={
-                          prefersReduced
-                            ? { opacity: 1 }
-                            : { opacity: 0, y: -6 }
-                        }
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={
-                          prefersReduced
-                            ? { opacity: 0 }
-                            : { opacity: 0, y: -4 }
-                        }
-                        transition={{ duration: 0.2, ease: LUX_EASE }}
-                        className="px-4 sm:px-6 pb-5 pt-1 pl-[4.25rem] sm:pl-[4.75rem] space-y-3"
-                      >
-                        <p className="text-base leading-relaxed text-[var(--text-secondary)] fluid-prose">
-                          {svc.desc}
-                        </p>
-
-                        {uploadedPhoto && (
-                          <div className="rounded-xl overflow-hidden aspect-[16/9] max-w-md bg-[var(--bg-surface-muted)]">
-                            <PropertyImage
-                              src={uploadedPhoto}
-                              alt={svc.title}
-                              className="w-full h-full object-cover object-center"
-                              sizes="(max-width: 640px) 84vw, 448px"
-                            />
-                          </div>
-                        )}
-
-                        <div>
-                          {svc.isRoute ? (
-                            <Link
-                              to={svc.ctaHref}
-                              className="tap-press min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-[var(--accent-primary)] hover:underline"
-                            >
-                              <span>{svc.ctaLabel}</span>
-                              <ArrowUpRight className="w-4 h-4 shrink-0" />
-                            </Link>
-                          ) : (
-                            <a
-                              href={svc.ctaHref}
-                              className="tap-press min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-[var(--accent-primary)] hover:underline"
-                            >
-                              <span>{svc.ctaLabel}</span>
-                              <ArrowUpRight className="w-4 h-4 shrink-0" />
-                            </a>
+                    <AnimatePresence initial={false}>
+                      {isOpen && (
+                        <motion.div
+                          id={`service-panel-${svc.key}`}
+                          key={`panel-${svc.key}`}
+                          initial={
+                            prefersReduced
+                              ? { opacity: 1 }
+                              : { opacity: 0, y: -6 }
+                          }
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={
+                            prefersReduced
+                              ? { opacity: 0 }
+                              : { opacity: 0, y: -4 }
+                          }
+                          transition={{ duration: 0.2, ease: LUX_EASE }}
+                          className="px-4 sm:px-6 pb-5 pt-1 pl-[4.25rem] sm:pl-[4.75rem] space-y-3"
+                        >
+                          {svc.desc && (
+                            <p className="text-base leading-relaxed text-[var(--text-secondary)] fluid-prose break-anywhere">
+                              {svc.desc}
+                            </p>
                           )}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              );
-            })}
-          </div>
+
+                          {uploadedPhoto && (
+                            <div className="rounded-xl overflow-hidden aspect-[16/9] max-w-md bg-[var(--bg-surface-muted)]">
+                              <PropertyImage
+                                src={uploadedPhoto}
+                                alt={svc.title}
+                                className="w-full h-full object-cover object-center"
+                                sizes="(max-width: 640px) 84vw, 448px"
+                              />
+                            </div>
+                          )}
+
+                          <div>
+                            {isRoute ? (
+                              <Link
+                                to={ctaHref}
+                                className="tap-press min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-[var(--accent-primary)] hover:underline"
+                              >
+                                <span>{ctaLabel}</span>
+                                <ArrowUpRight className="w-4 h-4 shrink-0" />
+                              </Link>
+                            ) : (
+                              <a
+                                href={ctaHref}
+                                className="tap-press min-h-[44px] inline-flex items-center gap-1.5 text-sm font-medium text-[var(--accent-primary)] hover:underline"
+                              >
+                                <span>{ctaLabel}</span>
+                                <ArrowUpRight className="w-4 h-4 shrink-0" />
+                              </a>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </motion.section>
 

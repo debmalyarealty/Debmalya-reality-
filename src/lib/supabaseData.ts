@@ -3,7 +3,7 @@ import {
   isSupabaseConfigured,
   supabase,
 } from './supabaseClient';
-import { DEFAULT_SITE_SETTINGS, DEMO_PROPERTIES } from './demoData';
+import { DEFAULT_SERVICES, DEFAULT_SITE_SETTINGS, DEMO_PROPERTIES } from './demoData';
 import {
   CACHE_KEYS,
   clientDashboardCacheKey,
@@ -22,6 +22,8 @@ import {
   isOwnerRole,
   normalizeIdentifier,
   resolveSiteContactEmail,
+  resolveSiteServices,
+  syncServiceImagesMap,
 } from './adminHelpers';
 import {
   assertOnline,
@@ -51,6 +53,7 @@ import type {
   Review,
   ReviewStatus,
   SavedSearch,
+  ServiceItem,
   UserProfile,
   UserRole,
   WebsiteSettings,
@@ -329,14 +332,20 @@ function mapSettingsRow(row: Record<string, unknown> | null): WebsiteSettings {
     (row.service_images as Record<string, unknown> | undefined) ??
     (hours.service_images as Record<string, unknown> | undefined) ??
     {};
-  const service_images: Record<string, string> = {};
+  const legacyServiceImages: Record<string, string> = {};
   if (rawServiceImages && typeof rawServiceImages === 'object') {
     for (const [k, v] of Object.entries(rawServiceImages)) {
       if (typeof v === 'string' && v.trim()) {
-        service_images[k] = v.trim();
+        legacyServiceImages[k] = v.trim();
       }
     }
   }
+  const services = resolveSiteServices(
+    row.services ?? hours.services,
+    legacyServiceImages,
+    DEFAULT_SERVICES
+  );
+  const service_images = syncServiceImagesMap(services);
   return {
     business_name: String(row.business_name || DEFAULT_SITE_SETTINGS.business_name),
     tagline: String(row.tagline || DEFAULT_SITE_SETTINGS.tagline),
@@ -394,6 +403,7 @@ function mapSettingsRow(row: Record<string, unknown> | null): WebsiteSettings {
       social.google_review || row.google_review_link || ''
     ),
     service_images,
+    services,
   };
 }
 
@@ -2448,6 +2458,18 @@ export async function ownerDeleteTeamMember(id: string): Promise<void> {
   }
 }
 
+export async function ownerCleanupUnusedServicePhoto(
+  url?: string | null
+): Promise<void> {
+  const clean = typeof url === 'string' ? url.trim() : '';
+  if (!clean) return;
+  try {
+    await removeStorageUrlsFromBucket('property-images', [clean]);
+  } catch {
+    // Best-effort storage cleanup; never block service edits or deletions
+  }
+}
+
 export async function ownerSaveSiteSettings(
   settings: WebsiteSettings
 ): Promise<WebsiteSettings> {
@@ -2464,6 +2486,12 @@ export async function ownerSaveSiteSettings(
     youtube: (settings.social_links?.youtube || '').trim(),
     linkedin: (settings.social_links?.linkedin || '').trim(),
   };
+  const normalizedServices: ServiceItem[] = resolveSiteServices(
+    Array.isArray(settings.services) ? settings.services : undefined,
+    settings.service_images,
+    DEFAULT_SERVICES
+  );
+  const syncedServiceImages = syncServiceImagesMap(normalizedServices);
 
   try {
     const { data, error } = await client
@@ -2484,7 +2512,8 @@ export async function ownerSaveSiteSettings(
           about_image_url: settings.about_image_url.trim(),
           hours: {
             ...settings.operating_hours,
-            service_images: settings.service_images || {},
+            service_images: syncedServiceImages,
+            services: normalizedServices,
           },
           locations: settings.locations,
           property_types: settings.property_types,
@@ -2537,6 +2566,8 @@ export async function ownerSaveSiteSettings(
           about_image_url: settings.about_image_url.trim(),
           social_links: cleanSocialLinks,
           google_review_link: cleanGoogleReview,
+          service_images: syncedServiceImages,
+          services: normalizedServices,
         };
 
     invalidatePublicCaches();

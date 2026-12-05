@@ -55,6 +55,7 @@ import {
   ownerDeleteReviewsBulk,
   ownerDeleteTeamMember,
   ownerMarkInquiryRead,
+  ownerCleanupUnusedServicePhoto,
   ownerSaveProperty,
   ownerSaveSiteSettings,
   ownerSaveTeamMember,
@@ -67,8 +68,11 @@ import {
   type OwnerDashboardData,
 } from '../lib/supabaseData';
 import {
+  buildServiceKey,
   buildWhatsappChatHref,
   filterClientsBySearch,
+  resolveSiteServices,
+  syncServiceImagesMap,
 } from '../lib/adminHelpers';
 import {
   buildEnquiriesCsv,
@@ -110,6 +114,7 @@ import type {
   Property,
   PropertyStatus,
   Review,
+  ServiceItem,
   UserProfile,
   WebsiteSettings,
 } from '../types/realty';
@@ -363,10 +368,21 @@ export const OwnerDashboardPage: React.FC = () => {
   const debouncedEnqSearch = useDebouncedValue(enqSearch, 250);
   const debouncedClientSearch = useDebouncedValue(clientSearch, 250);
 
-  // Settings accordion state (Service photos)
-  const [openServicePhotoKey, setOpenServicePhotoKey] = useState<string | null>(
-    null
-  );
+  // Settings Services CRUD state ('add' | existing service key | null)
+  const [serviceFormMode, setServiceFormMode] = useState<string | null>(null);
+  const [svcTitle, setSvcTitle] = useState('');
+  const [svcDesc, setSvcDesc] = useState('');
+  const [svcPhoto, setSvcPhoto] = useState('');
+  const [svcOrigPhoto, setSvcOrigPhoto] = useState('');
+  const [svcTempUploads, setSvcTempUploads] = useState<string[]>([]);
+  const [svcUploading, setSvcUploading] = useState(false);
+  const [svcPhotoStats, setSvcPhotoStats] = useState<{
+    before: number;
+    after: number;
+  } | null>(null);
+  const [svcPhotoError, setSvcPhotoError] = useState<string | null>(null);
+  const [svcFormError, setSvcFormError] = useState<string | null>(null);
+  const [savingService, setSavingService] = useState(false);
 
   // Quick copy feedback states
   const [reviewAskCopied, setReviewAskCopied] = useState(false);
@@ -688,6 +704,18 @@ export const OwnerDashboardPage: React.FC = () => {
     }
     return map;
   }, [clients, savedByClientId, propertyById, bookings, inquiries, reviews]);
+
+  const managedServices = useMemo(
+    () =>
+      siteSettings
+        ? resolveSiteServices(
+            siteSettings.services,
+            siteSettings.service_images,
+            DEFAULT_SERVICES
+          )
+        : [],
+    [siteSettings]
+  );
 
   if (authLoading) {
     return (
@@ -1707,6 +1735,214 @@ export const OwnerDashboardPage: React.FC = () => {
     } finally {
       setSavingSettingsSection(null);
     }
+  };
+
+  const resetServiceFormState = () => {
+    setServiceFormMode(null);
+    setSvcTitle('');
+    setSvcDesc('');
+    setSvcPhoto('');
+    setSvcOrigPhoto('');
+    setSvcTempUploads([]);
+    setSvcPhotoStats(null);
+    setSvcPhotoError(null);
+    setSvcFormError(null);
+  };
+
+  const cleanupTempServiceUploads = (keepUrl?: string) => {
+    for (const tempUrl of svcTempUploads) {
+      if (tempUrl && tempUrl !== keepUrl) {
+        void ownerCleanupUnusedServicePhoto(tempUrl);
+      }
+    }
+  };
+
+  const openAddServiceForm = () => {
+    cleanupTempServiceUploads(svcOrigPhoto);
+    setServiceFormMode('add');
+    setSvcTitle('');
+    setSvcDesc('');
+    setSvcPhoto('');
+    setSvcOrigPhoto('');
+    setSvcTempUploads([]);
+    setSvcPhotoStats(null);
+    setSvcPhotoError(null);
+    setSvcFormError(null);
+  };
+
+  const openEditServiceForm = (svc: ServiceItem) => {
+    cleanupTempServiceUploads(svcOrigPhoto);
+    const initialPhoto =
+      svc.image_url?.trim() || siteSettings?.service_images?.[svc.key] || '';
+    setServiceFormMode(svc.key);
+    setSvcTitle(svc.title);
+    setSvcDesc(svc.desc);
+    setSvcPhoto(initialPhoto);
+    setSvcOrigPhoto(initialPhoto);
+    setSvcTempUploads([]);
+    setSvcPhotoStats(null);
+    setSvcPhotoError(null);
+    setSvcFormError(null);
+  };
+
+  const cancelServiceForm = () => {
+    if (savingService || svcUploading) return;
+    cleanupTempServiceUploads(svcOrigPhoto);
+    resetServiceFormState();
+  };
+
+  const handleServiceFormPhotoUpload = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file || svcUploading) return;
+
+    setSvcUploading(true);
+    setSvcPhotoError(null);
+    setSvcPhotoStats(null);
+    try {
+      const compressed = await compressImageForUpload(file, {
+        maxLongestSide: 1200,
+        quality: 0.8,
+      });
+      const uploadedUrl = await uploadStorageImage(
+        'property-images',
+        compressed.file
+      );
+      setSvcPhoto(uploadedUrl);
+      setSvcTempUploads((prev) => [...prev, uploadedUrl]);
+      setSvcPhotoStats({
+        before: compressed.originalBytes,
+        after: compressed.compressedBytes,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Upload failed — please try again.';
+      setSvcPhotoError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSvcUploading(false);
+    }
+  };
+
+  const handleRemoveServiceFormPhoto = () => {
+    if (svcUploading || savingService) return;
+    setSvcPhoto('');
+    setSvcPhotoStats(null);
+    setSvcPhotoError(null);
+  };
+
+  const handleSaveService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!siteSettings || savingService || svcUploading || !serviceFormMode) {
+      return;
+    }
+
+    const cleanTitle = svcTitle.trim();
+    const cleanDesc = svcDesc.trim();
+    if (!cleanTitle) {
+      setSvcFormError('Please enter a service title.');
+      return;
+    }
+    if (!cleanDesc) {
+      setSvcFormError('Please enter a short description for this service.');
+      return;
+    }
+
+    setSvcFormError(null);
+    setSavingService(true);
+    try {
+      const cleanPhoto = svcPhoto.trim();
+      let nextServices: ServiceItem[];
+
+      if (serviceFormMode === 'add') {
+        const key = buildServiceKey(
+          cleanTitle,
+          managedServices.map((s) => s.key)
+        );
+        const newItem: ServiceItem = {
+          key,
+          title: cleanTitle,
+          desc: cleanDesc,
+          ...(cleanPhoto ? { image_url: cleanPhoto } : {}),
+        };
+        nextServices = [...managedServices, newItem];
+      } else {
+        nextServices = managedServices.map((s) => {
+          if (s.key !== serviceFormMode) return s;
+          return {
+            ...s,
+            title: cleanTitle,
+            desc: cleanDesc,
+            image_url: cleanPhoto || undefined,
+          };
+        });
+      }
+
+      const syncedImages = syncServiceImagesMap(nextServices);
+      const saved = await ownerSaveSiteSettings({
+        ...siteSettings,
+        services: nextServices,
+        service_images: syncedImages,
+      });
+
+      cleanupTempServiceUploads(cleanPhoto);
+      if (svcOrigPhoto && svcOrigPhoto !== cleanPhoto) {
+        void ownerCleanupUnusedServicePhoto(svcOrigPhoto);
+      }
+
+      setSiteSettings(saved);
+      applySettings(saved);
+      resetServiceFormState();
+      showToast(
+        serviceFormMode === 'add' ? 'Service added' : 'Service updated',
+        'saved'
+      );
+      void refreshSettings({ force: true });
+      await loadAll(true);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to save service.';
+      setSvcFormError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSavingService(false);
+    }
+  };
+
+  const requestDeleteService = (svc: ServiceItem) => {
+    if (!siteSettings || savingService) return;
+    setConfirmDialog({
+      title: 'Delete service?',
+      message: `Remove "${svc.title}" from your website Services section? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        const nextServices = managedServices.filter((s) => s.key !== svc.key);
+        const syncedImages = syncServiceImagesMap(nextServices);
+        const saved = await ownerSaveSiteSettings({
+          ...siteSettings,
+          services: nextServices,
+          service_images: syncedImages,
+        });
+
+        const oldPhoto =
+          svc.image_url?.trim() || siteSettings.service_images?.[svc.key] || '';
+        if (oldPhoto) {
+          void ownerCleanupUnusedServicePhoto(oldPhoto);
+        }
+
+        if (serviceFormMode === svc.key) {
+          cleanupTempServiceUploads();
+          resetServiceFormState();
+        }
+
+        setSiteSettings(saved);
+        applySettings(saved);
+        showToast('Service deleted', 'removed');
+        void refreshSettings({ force: true });
+        await loadAll(true);
+      },
+    });
   };
 
   const addLocationTag = () => {
@@ -4680,64 +4916,239 @@ export const OwnerDashboardPage: React.FC = () => {
                             })}
                           </div>
 
-                          {/* 6 Service photos (compact FAQ-style accordion) */}
-                          <div className="space-y-3 pt-4 border-t border-[var(--border-hairline)]">
-                            <div>
-                              <h4 className="text-base font-semibold text-[var(--text-primary)]">
-                                Service photos (6 services)
-                              </h4>
-                              <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
-                                Expand any service to replace or remove its photo.
-                              </p>
+                          {/* Services management (Add, Edit, Delete + Photo upload) */}
+                          <div className="space-y-4 pt-4 border-t border-[var(--border-hairline)]">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <h4 className="text-base font-semibold text-[var(--text-primary)]">
+                                  Services ({managedServices.length})
+                                </h4>
+                                <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
+                                  Add, edit, or delete services and photos shown on your website.
+                                </p>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={openAddServiceForm}
+                                disabled={savingService || svcUploading}
+                                className="min-h-[44px] px-4 py-2 rounded-xl border border-[var(--border-input)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <Plus className="w-4 h-4 text-[var(--accent-primary)]" />
+                                <span>Add service</span>
+                              </button>
                             </div>
 
-                            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] divide-y divide-[var(--border-hairline)] overflow-hidden">
-                              {DEFAULT_SERVICES.map((svc) => {
-                                const slotKey = `service:${svc.key}`;
-                                const photoUrl =
-                                  siteSettings.service_images?.[svc.key] || '';
-                                const busy = Boolean(photoSlotBusy[slotKey]);
-                                const slotStats = photoSlotStats[slotKey];
-                                const errMsg = photoSlotError[slotKey];
-                                const isOpen = openServicePhotoKey === svc.key;
+                            {/* Inline Add New Service Form */}
+                            {serviceFormMode === 'add' && (
+                              <form
+                                onSubmit={handleSaveService}
+                                className="rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--bg-canvas)] p-4 sm:p-5 space-y-4"
+                              >
+                                <div className="flex items-center justify-between gap-3">
+                                  <h5 className="text-sm font-semibold text-[var(--text-primary)]">
+                                    New service
+                                  </h5>
+                                  <button
+                                    type="button"
+                                    onClick={cancelServiceForm}
+                                    disabled={savingService || svcUploading}
+                                    aria-label="Cancel new service"
+                                    className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer disabled:opacity-50"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
 
-                                return (
-                                  <div key={svc.key}>
-                                    <button
-                                      type="button"
-                                      aria-expanded={isOpen}
-                                      onClick={() =>
-                                        setOpenServicePhotoKey((prev) =>
-                                          prev === svc.key ? null : svc.key
-                                        )
-                                      }
-                                      className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface)] transition-colors cursor-pointer"
-                                    >
-                                      <div className="min-w-0 flex flex-wrap items-center gap-2">
-                                        <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                                          {svc.title}
-                                        </span>
-                                        <span className="text-[13px] text-[var(--text-muted)]">
-                                          {photoUrl ? 'Custom photo' : 'Coloured tile'}
-                                        </span>
-                                        {slotStats?.saved && (
-                                          <span className="text-[13px] font-semibold text-emerald-600 inline-flex items-center gap-1">
-                                            <Check className="w-3.5 h-3.5" />
-                                            Saved
-                                          </span>
-                                        )}
+                                <div className="space-y-3">
+                                  <div>
+                                    <label className="block text-[13px] font-medium text-[var(--text-primary)] mb-1">
+                                      Service title *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      value={svcTitle}
+                                      onChange={(e) => {
+                                        setSvcTitle(e.target.value);
+                                        if (svcFormError) setSvcFormError(null);
+                                      }}
+                                      placeholder="e.g. Home Construction, Interior Design"
+                                      className="w-full min-h-[44px] rounded-xl border border-[var(--border-input)] bg-[var(--bg-surface)] px-3.5 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[13px] font-medium text-[var(--text-primary)] mb-1">
+                                      Description *
+                                    </label>
+                                    <textarea
+                                      rows={3}
+                                      required
+                                      value={svcDesc}
+                                      onChange={(e) => {
+                                        setSvcDesc(e.target.value);
+                                        if (svcFormError) setSvcFormError(null);
+                                      }}
+                                      placeholder="Briefly explain how this service helps clients..."
+                                      className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                    />
+                                  </div>
+
+                                  <div className="space-y-2.5">
+                                    <label className="block text-[13px] font-medium text-[var(--text-primary)]">
+                                      Service photo (optional)
+                                    </label>
+
+                                    {svcPhoto ? (
+                                      <div className="aspect-[16/9] max-w-xs rounded-lg overflow-hidden bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+                                        <img
+                                          src={svcPhoto}
+                                          alt={svcTitle || 'Service preview'}
+                                          onError={(e) => {
+                                            const img = e.currentTarget;
+                                            if (img.dataset.fallbackApplied) return;
+                                            img.dataset.fallbackApplied = '1';
+                                            img.src = FALLBACK_IMAGE;
+                                          }}
+                                          className="w-full h-full object-cover"
+                                        />
                                       </div>
-                                      <ChevronDown
-                                        className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
-                                          isOpen ? 'rotate-180' : ''
-                                        }`}
-                                      />
-                                    </button>
+                                    ) : (
+                                      <p className="text-[13px] text-[var(--text-muted)]">
+                                        No photo selected — a clean icon card will be shown unless you upload one.
+                                      </p>
+                                    )}
 
-                                    {isOpen && (
-                                      <div className="px-4 pb-4 pt-1 space-y-3 bg-[var(--bg-surface)]/40 border-t border-[var(--border-hairline)]">
-                                        {photoUrl ? (
-                                          <div className="aspect-[16/9] max-w-xs rounded-lg overflow-hidden bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+                                    <div className="flex flex-wrap items-center gap-2.5">
+                                      <label
+                                        className={`min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-input)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-[13px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors ${
+                                          svcUploading
+                                            ? 'opacity-60 cursor-wait'
+                                            : 'cursor-pointer'
+                                        }`}
+                                      >
+                                        {svcUploading ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
+                                        ) : (
+                                          <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                                        )}
+                                        <span>
+                                          {svcUploading
+                                            ? 'Uploading...'
+                                            : svcPhoto
+                                              ? 'Replace photo'
+                                              : 'Upload photo'}
+                                        </span>
+                                        <input
+                                          type="file"
+                                          disabled={svcUploading || savingService}
+                                          accept="image/jpeg,image/png,image/webp,image/*"
+                                          className="hidden"
+                                          onChange={(e) => {
+                                            void handleServiceFormPhotoUpload(
+                                              e.target.files
+                                            );
+                                            e.currentTarget.value = '';
+                                          }}
+                                        />
+                                      </label>
+
+                                      {svcPhoto && (
+                                        <button
+                                          type="button"
+                                          disabled={svcUploading || savingService}
+                                          onClick={handleRemoveServiceFormPhoto}
+                                          className="min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] hover:border-rose-500/50 text-[13px] font-medium text-rose-500 cursor-pointer disabled:opacity-50"
+                                        >
+                                          Remove photo
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    {svcPhotoStats && (
+                                      <p className="text-[13px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1 break-anywhere">
+                                        <Check className="w-3.5 h-3.5 shrink-0" />
+                                        <span>
+                                          {formatFileSize(svcPhotoStats.before)}{' '}
+                                          &rarr; {formatFileSize(svcPhotoStats.after)}{' '}
+                                          WebP · Ready to save
+                                        </span>
+                                      </p>
+                                    )}
+
+                                    {svcPhotoError && (
+                                      <p
+                                        role="alert"
+                                        className="text-[13px] font-medium text-rose-500 flex items-start gap-1 break-anywhere"
+                                      >
+                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                        <span>{svcPhotoError}</span>
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {svcFormError && (
+                                  <p
+                                    role="alert"
+                                    className="text-[13px] font-medium text-rose-500 flex items-start gap-1.5"
+                                  >
+                                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                    <span>{svcFormError}</span>
+                                  </p>
+                                )}
+
+                                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={cancelServiceForm}
+                                    disabled={savingService || svcUploading}
+                                    className="min-h-[44px] px-4 rounded-xl border border-[var(--border-hairline)] text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={savingService || svcUploading}
+                                    className="min-h-[44px] px-5 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                                  >
+                                    {savingService && (
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                    )}
+                                    <span>
+                                      {savingService
+                                        ? 'Saving...'
+                                        : 'Save service'}
+                                    </span>
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+
+                            {managedServices.length === 0 ? (
+                              <div className="rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-6 text-center space-y-2">
+                                <p className="text-sm font-medium text-[var(--text-primary)]">
+                                  No services added yet
+                                </p>
+                                <p className="text-[13px] text-[var(--text-secondary)]">
+                                  Use the &ldquo;Add service&rdquo; button above to add your first service.
+                                </p>
+                              </div>
+                            ) : (
+                              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+                                {managedServices.map((svc) => {
+                                  const photoUrl =
+                                    svc.image_url?.trim() ||
+                                    siteSettings.service_images?.[svc.key] ||
+                                    '';
+                                  const isEditing = serviceFormMode === svc.key;
+
+                                  return (
+                                    <div key={svc.key}>
+                                      <div className="px-4 py-3 flex items-start sm:items-center justify-between gap-3">
+                                        <div className="min-w-0 flex items-center gap-3">
+                                          {photoUrl ? (
                                             <img
                                               src={photoUrl}
                                               alt={svc.title}
@@ -4745,107 +5156,268 @@ export const OwnerDashboardPage: React.FC = () => {
                                               decoding="async"
                                               onError={(e) => {
                                                 const img = e.currentTarget;
-                                                if (img.dataset.fallbackApplied) return;
+                                                if (img.dataset.fallbackApplied)
+                                                  return;
                                                 img.dataset.fallbackApplied = '1';
                                                 img.src = FALLBACK_IMAGE;
                                               }}
-                                              className="w-full h-full object-cover"
+                                              className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)]"
                                             />
-                                          </div>
-                                        ) : (
-                                          <p className="text-[13px] text-[var(--text-muted)]">
-                                            Using coloured icon tile until a photo is uploaded.
-                                          </p>
-                                        )}
-
-                                        <div className="flex flex-wrap items-center gap-2.5">
-                                          <label
-                                            className={`min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-input)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-[13px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors ${
-                                              busy
-                                                ? 'opacity-60 cursor-wait'
-                                                : 'cursor-pointer'
-                                            }`}
-                                          >
-                                            {busy ? (
-                                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
-                                            ) : (
-                                              <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                                            )}
-                                            <span>
-                                              {busy ? 'Saving...' : 'Replace'}
-                                            </span>
-                                            <input
-                                              type="file"
-                                              disabled={busy}
-                                              accept="image/jpeg,image/png,image/webp,image/*"
-                                              className="hidden"
-                                              onChange={(e) => {
-                                                void handleReplaceWebsitePhoto(
-                                                  slotKey,
-                                                  e.target.files,
-                                                  1200,
-                                                  (s, url) => ({
-                                                    ...s,
-                                                    service_images: {
-                                                      ...(s.service_images || {}),
-                                                      [svc.key]: url,
-                                                    },
-                                                  })
-                                                );
-                                                e.currentTarget.value = '';
-                                              }}
-                                            />
-                                          </label>
-
-                                          {photoUrl && (
-                                            <button
-                                              type="button"
-                                              disabled={busy}
-                                              onClick={() =>
-                                                void handleRemoveWebsitePhoto(
-                                                  slotKey,
-                                                  (s) => ({
-                                                    ...s,
-                                                    service_images: {
-                                                      ...(s.service_images || {}),
-                                                      [svc.key]: '',
-                                                    },
-                                                  })
-                                                )
-                                              }
-                                              className="min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] hover:border-rose-500/50 text-[13px] font-medium text-rose-500 cursor-pointer disabled:opacity-50"
-                                            >
-                                              Remove
-                                            </button>
+                                          ) : (
+                                            <div className="w-12 h-12 rounded-lg shrink-0 border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center justify-center text-xs font-semibold text-[var(--text-muted)]">
+                                              Tile
+                                            </div>
                                           )}
+
+                                          <div className="min-w-0">
+                                            <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                                              {svc.title}
+                                            </p>
+                                            <p className="text-[13px] text-[var(--text-secondary)] line-clamp-1 mt-0.5">
+                                              {svc.desc}
+                                            </p>
+                                          </div>
                                         </div>
 
-                                        {slotStats?.saved && (
-                                          <p className="text-[13px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1 break-anywhere">
-                                            <Check className="w-3.5 h-3.5 shrink-0" />
-                                            <span>
-                                              {formatFileSize(slotStats.before)}{' '}
-                                              &rarr; {formatFileSize(slotStats.after)}{' '}
-                                              WebP · Saved
-                                            </span>
-                                          </p>
-                                        )}
-
-                                        {errMsg && (
-                                          <p
-                                            role="alert"
-                                            className="text-[13px] font-medium text-rose-500 flex items-start gap-1 break-anywhere"
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            aria-label={`Edit ${svc.title}`}
+                                            disabled={
+                                              savingService || svcUploading
+                                            }
+                                            onClick={() =>
+                                              isEditing
+                                                ? cancelServiceForm()
+                                                : openEditServiceForm(svc)
+                                            }
+                                            className={`min-h-[44px] min-w-[44px] px-3 rounded-lg border text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                                              isEditing
+                                                ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/10 text-[var(--accent-primary)]'
+                                                : 'border-[var(--border-hairline)] hover:border-[var(--border-input)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                                            }`}
                                           >
-                                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                                            <span>{errMsg}</span>
-                                          </p>
-                                        )}
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                            <span className="hidden sm:inline">
+                                              {isEditing ? 'Close' : 'Edit'}
+                                            </span>
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            aria-label={`Delete ${svc.title}`}
+                                            disabled={
+                                              savingService || svcUploading
+                                            }
+                                            onClick={() =>
+                                              requestDeleteService(svc)
+                                            }
+                                            className="min-h-[44px] min-w-[44px] px-3 rounded-lg border border-[var(--border-hairline)] hover:border-rose-500/50 bg-[var(--bg-surface)] text-rose-500 text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                            <span className="hidden sm:inline">
+                                              Delete
+                                            </span>
+                                          </button>
+                                        </div>
                                       </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
+
+                                      {isEditing && (
+                                        <form
+                                          onSubmit={handleSaveService}
+                                          className="px-4 pb-4 pt-3 space-y-3 bg-[var(--bg-surface)]/40 border-t border-[var(--border-hairline)]"
+                                        >
+                                          <div>
+                                            <label className="block text-[13px] font-medium text-[var(--text-primary)] mb-1">
+                                              Service title *
+                                            </label>
+                                            <input
+                                              type="text"
+                                              required
+                                              value={svcTitle}
+                                              onChange={(e) => {
+                                                setSvcTitle(e.target.value);
+                                                if (svcFormError)
+                                                  setSvcFormError(null);
+                                              }}
+                                              className="w-full min-h-[44px] rounded-xl border border-[var(--border-input)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                            />
+                                          </div>
+
+                                          <div>
+                                            <label className="block text-[13px] font-medium text-[var(--text-primary)] mb-1">
+                                              Description *
+                                            </label>
+                                            <textarea
+                                              rows={3}
+                                              required
+                                              value={svcDesc}
+                                              onChange={(e) => {
+                                                setSvcDesc(e.target.value);
+                                                if (svcFormError)
+                                                  setSvcFormError(null);
+                                              }}
+                                              className="w-full rounded-xl border border-[var(--border-input)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+                                            />
+                                          </div>
+
+                                          <div className="space-y-2.5">
+                                            <label className="block text-[13px] font-medium text-[var(--text-primary)]">
+                                              Service photo
+                                            </label>
+
+                                            {svcPhoto ? (
+                                              <div className="aspect-[16/9] max-w-xs rounded-lg overflow-hidden bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)]">
+                                                <img
+                                                  src={svcPhoto}
+                                                  alt={
+                                                    svcTitle || 'Service photo'
+                                                  }
+                                                  loading="lazy"
+                                                  decoding="async"
+                                                  onError={(e) => {
+                                                    const img = e.currentTarget;
+                                                    if (
+                                                      img.dataset.fallbackApplied
+                                                    )
+                                                      return;
+                                                    img.dataset.fallbackApplied =
+                                                      '1';
+                                                    img.src = FALLBACK_IMAGE;
+                                                  }}
+                                                  className="w-full h-full object-cover"
+                                                />
+                                              </div>
+                                            ) : (
+                                              <p className="text-[13px] text-[var(--text-muted)]">
+                                                Using icon tile until a photo is uploaded.
+                                              </p>
+                                            )}
+
+                                            <div className="flex flex-wrap items-center gap-2.5">
+                                              <label
+                                                className={`min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-input)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-[13px] font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors ${
+                                                  svcUploading
+                                                    ? 'opacity-60 cursor-wait'
+                                                    : 'cursor-pointer'
+                                                }`}
+                                              >
+                                                {svcUploading ? (
+                                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
+                                                ) : (
+                                                  <Upload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+                                                )}
+                                                <span>
+                                                  {svcUploading
+                                                    ? 'Uploading...'
+                                                    : svcPhoto
+                                                      ? 'Replace photo'
+                                                      : 'Upload photo'}
+                                                </span>
+                                                <input
+                                                  type="file"
+                                                  disabled={
+                                                    svcUploading || savingService
+                                                  }
+                                                  accept="image/jpeg,image/png,image/webp,image/*"
+                                                  className="hidden"
+                                                  onChange={(e) => {
+                                                    void handleServiceFormPhotoUpload(
+                                                      e.target.files
+                                                    );
+                                                    e.currentTarget.value = '';
+                                                  }}
+                                                />
+                                              </label>
+
+                                              {svcPhoto && (
+                                                <button
+                                                  type="button"
+                                                  disabled={
+                                                    svcUploading || savingService
+                                                  }
+                                                  onClick={
+                                                    handleRemoveServiceFormPhoto
+                                                  }
+                                                  className="min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] hover:border-rose-500/50 text-[13px] font-medium text-rose-500 cursor-pointer disabled:opacity-50"
+                                                >
+                                                  Remove photo
+                                                </button>
+                                              )}
+                                            </div>
+
+                                            {svcPhotoStats && (
+                                              <p className="text-[13px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1 break-anywhere">
+                                                <Check className="w-3.5 h-3.5 shrink-0" />
+                                                <span>
+                                                  {formatFileSize(
+                                                    svcPhotoStats.before
+                                                  )}{' '}
+                                                  &rarr;{' '}
+                                                  {formatFileSize(
+                                                    svcPhotoStats.after
+                                                  )}{' '}
+                                                  WebP · Click Save to apply
+                                                </span>
+                                              </p>
+                                            )}
+
+                                            {svcPhotoError && (
+                                              <p
+                                                role="alert"
+                                                className="text-[13px] font-medium text-rose-500 flex items-start gap-1 break-anywhere"
+                                              >
+                                                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                                <span>{svcPhotoError}</span>
+                                              </p>
+                                            )}
+                                          </div>
+
+                                          {svcFormError && (
+                                            <p
+                                              role="alert"
+                                              className="text-[13px] font-medium text-rose-500 flex items-start gap-1.5"
+                                            >
+                                              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                              <span>{svcFormError}</span>
+                                            </p>
+                                          )}
+
+                                          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                                            <button
+                                              type="button"
+                                              onClick={cancelServiceForm}
+                                              disabled={
+                                                savingService || svcUploading
+                                              }
+                                              className="min-h-[44px] px-4 rounded-xl border border-[var(--border-hairline)] text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                                            >
+                                              Cancel
+                                            </button>
+                                            <button
+                                              type="submit"
+                                              disabled={
+                                                savingService || svcUploading
+                                              }
+                                              className="min-h-[44px] px-5 rounded-xl bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                                            >
+                                              {savingService && (
+                                                <Loader2 className="w-4 h-4 animate-spin" />
+                                              )}
+                                              <span>
+                                                {savingService
+                                                  ? 'Saving...'
+                                                  : 'Save changes'}
+                                              </span>
+                                            </button>
+                                          </div>
+                                        </form>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </section>

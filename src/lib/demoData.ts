@@ -1,4 +1,4 @@
-import type { Property, WebsiteSettings } from '../types/realty';
+import type { Property, ServiceItem, WebsiteSettings } from '../types/realty';
 
 export const DEFAULT_SITE_SETTINGS: WebsiteSettings = {
   business_name: 'Debmalya Realty',
@@ -49,7 +49,7 @@ export const DEFAULT_SITE_SETTINGS: WebsiteSettings = {
   service_images: {},
 };
 
-export interface ServiceTileDefinition {
+export interface ServiceTileDefinition extends ServiceItem {
   key: string;
   title: string;
   desc: string;

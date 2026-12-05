@@ -1,4 +1,4 @@
-import type { UserProfile } from '../types/realty';
+import type { ServiceItem, UserProfile } from '../types/realty';
 
 /**
  * Extracts Supabase Storage object paths belonging to `bucket` from an array of image URLs.
@@ -257,3 +257,129 @@ export function resolveDisplayedContactEmail(
   }
   return fallbackEmail.trim();
 }
+
+/**
+ * Generates a unique URL-safe key for a newly added website service.
+ */
+export function buildServiceKey(
+  title: string,
+  existingKeys: readonly string[] = []
+): string {
+  const base =
+    title
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'service';
+  const used = new Set(existingKeys.map((k) => k.trim().toLowerCase()).filter(Boolean));
+  if (!used.has(base)) return base;
+  let suffix = 2;
+  while (used.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}-${suffix}`;
+}
+
+/**
+ * Normalizes a persisted or default Services list cleanly.
+ * If `rawServices` is an array (including empty `[]` when all services were deleted),
+ * returns the normalized persisted array; otherwise falls back to `defaultServices`
+ * merged with `serviceImages`.
+ */
+export function resolveSiteServices(
+  rawServices: unknown,
+  serviceImages: Record<string, string> | null | undefined,
+  defaultServices: readonly ServiceItem[]
+): ServiceItem[] {
+  const imagesMap = serviceImages && typeof serviceImages === 'object' ? serviceImages : {};
+  const defaultByKey = new Map(defaultServices.map((s) => [s.key, s]));
+
+  if (Array.isArray(rawServices)) {
+    const usedKeys = new Set<string>();
+    const normalized: ServiceItem[] = [];
+
+    for (let idx = 0; idx < rawServices.length; idx += 1) {
+      const item = rawServices[idx];
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+      if (!title) continue;
+
+      const rawKey = typeof rec.key === 'string' ? rec.key.trim() : '';
+      const key =
+        rawKey && !usedKeys.has(rawKey)
+          ? rawKey
+          : buildServiceKey(title, Array.from(usedKeys));
+      usedKeys.add(key);
+
+      const fallbackDef = defaultByKey.get(key);
+      const desc =
+        typeof rec.desc === 'string'
+          ? rec.desc.trim()
+          : fallbackDef?.desc || '';
+      const rawImg =
+        typeof rec.image_url === 'string' && rec.image_url.trim()
+          ? rec.image_url.trim()
+          : typeof imagesMap[key] === 'string'
+          ? imagesMap[key].trim()
+          : '';
+
+      const ctaLabel =
+        typeof rec.ctaLabel === 'string' && rec.ctaLabel.trim()
+          ? rec.ctaLabel.trim()
+          : fallbackDef?.ctaLabel || 'Enquire now';
+      const ctaHref =
+        typeof rec.ctaHref === 'string' && rec.ctaHref.trim()
+          ? rec.ctaHref.trim()
+          : fallbackDef?.ctaHref || '#contact';
+      const isRoute =
+        typeof rec.isRoute === 'boolean'
+          ? rec.isRoute
+          : Boolean(fallbackDef?.isRoute ?? ctaHref.startsWith('/'));
+
+      normalized.push({
+        key,
+        title,
+        desc,
+        image_url: rawImg,
+        ctaLabel,
+        ctaHref,
+        isRoute,
+      });
+    }
+
+    return normalized;
+  }
+
+  return defaultServices.map((svc) => ({
+    key: svc.key,
+    title: svc.title,
+    desc: svc.desc,
+    image_url:
+      typeof svc.image_url === 'string' && svc.image_url.trim()
+        ? svc.image_url.trim()
+        : typeof imagesMap[svc.key] === 'string'
+        ? imagesMap[svc.key].trim()
+        : '',
+    ctaLabel: svc.ctaLabel || 'Enquire now',
+    ctaHref: svc.ctaHref || '#contact',
+    isRoute: Boolean(svc.isRoute),
+  }));
+}
+
+/**
+ * Keeps the legacy `service_images` map synchronized with the normalized services array.
+ */
+export function syncServiceImagesMap(
+  services: readonly ServiceItem[]
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const svc of services) {
+    const cleanUrl = (svc.image_url || '').trim();
+    if (svc.key && cleanUrl) {
+      map[svc.key] = cleanUrl;
+    }
+  }
+  return map;
+}
+
