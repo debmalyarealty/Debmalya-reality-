@@ -73,6 +73,7 @@ import {
   PropertyCardSkeleton,
 } from '../components/PropertyCardSkeleton';
 import { ReviewsCarousel } from '../components/ReviewsCarousel';
+import { TeamCarousel } from '../components/TeamCarousel';
 import { PropertyImage } from '../components/PropertyImage';
 import { SmartSearchBlock } from '../components/SmartSearchBlock';
 import type { RecommendedProperty } from '../lib/realtyLogic';
@@ -1173,65 +1174,7 @@ export const HomePage: React.FC = () => {
       >
         <div className="fluid-container space-y-[clamp(1.75rem,3.5vw,2.5rem)]">
           {safeAgents.length > 0 ? (
-            <>
-              <h2 className="font-display text-[clamp(1.5rem,2.6vw,2.125rem)] font-medium text-[var(--text-primary)] leading-[1.15]">
-                Our team
-              </h2>
-              <div className="fluid-grid-team">
-                {safeAgents.map((agent) => (
-                  <article
-                    key={agent.id}
-                    className="group lux-card-hover min-w-0 flex flex-col space-y-5 rounded-[clamp(1.25rem,3vw,1.75rem)] bg-[var(--bg-surface)] p-4 sm:p-5 border border-[var(--border-hairline)] shadow-[var(--shadow-subtle)]"
-                  >
-                    <div className="aspect-[3/4] rounded-[clamp(1rem,2.5vw,1.25rem)] bg-[var(--bg-surface-muted)] overflow-hidden">
-                      <PropertyImage
-                        src={agent.photo_url}
-                        alt={agent.name}
-                        className="lux-img-hover w-full h-full object-cover object-top"
-                        sizes="(max-width: 640px) 92vw, (max-width: 1024px) 46vw, 360px"
-                      />
-                    </div>
-                    <div className="space-y-2 min-w-0">
-                      <h3 className="font-display text-[clamp(1.375rem,2.4vw,1.75rem)] font-medium text-[var(--text-primary)] break-anywhere">
-                        {agent.name}
-                      </h3>
-                      <p className="text-sm font-medium text-[var(--accent-primary)]">
-                        {agent.position}
-                      </p>
-                      {agent.bio && (
-                        <p className="text-base text-[var(--text-secondary)] leading-relaxed pt-1 fluid-prose">
-                          {agent.bio}
-                        </p>
-                      )}
-                      {(agent.phone || agent.whatsapp) && (
-                        <div className="flex flex-wrap items-center gap-3 pt-3">
-                          {agent.phone && (
-                            <a
-                              href={`tel:${agent.phone.replace(/\s+/g, '')}`}
-                              className="tap-press min-h-[44px] px-5 py-2 rounded-full bg-[var(--btn-secondary-bg)] hover:bg-[var(--btn-secondary-hover)] border border-[var(--btn-secondary-border)] text-sm font-medium text-[var(--btn-secondary-text)] inline-flex items-center gap-1.5"
-                            >
-                              <Phone className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-                              <span>Call</span>
-                            </a>
-                          )}
-                          {agent.whatsapp && (
-                            <a
-                              href={`https://wa.me/${agent.whatsapp.replace(/[^\d]/g, '')}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-primary-lux tap-press min-h-[44px] px-5 py-2 rounded-full bg-[var(--cta-gold-bg)] hover:bg-[var(--cta-gold-hover)] text-[var(--cta-gold-ink)] text-sm font-medium inline-flex items-center gap-1.5"
-                            >
-                              <MessageCircle className="w-4 h-4 shrink-0" />
-                              <span>WhatsApp</span>
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </>
+            <TeamCarousel agents={safeAgents} />
           ) : (
             <div className="py-10 sm:py-12 border-y border-[var(--border-hairline)] flex flex-col lg:flex-row lg:items-center justify-between gap-8">
               <div className="space-y-3 max-w-2xl">
